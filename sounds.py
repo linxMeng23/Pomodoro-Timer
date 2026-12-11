@@ -10,52 +10,50 @@
 """
 
 import os
+import sys
 import math
 import wave
 import struct
-import tempfile
 
 
 class SoundGenerator:
     """音频生成器类"""
-    
+
     # 音频参数
     SAMPLE_RATE = 44100  # 采样率
     CHANNELS = 1         # 单声道
     SAMPLE_WIDTH = 2     # 16位
-    
+
     def __init__(self):
         """初始化音频生成器"""
-        self.sounds_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sounds")
-        self._ensure_sounds_dir()
-        self._generated_files = {}
-    
+        # PyInstaller onefile 模式下 __file__ 位于临时解压目录（每次启动都变，
+        # 退出即删除），铃声必须写到持久目录才能缓存
+        if getattr(sys, 'frozen', False):
+            base_dir = os.path.dirname(sys.executable)
+        else:
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+        self.sounds_dir = os.path.join(base_dir, "sounds")
+        try:
+            self._ensure_sounds_dir()
+            self._probe_writable(self.sounds_dir)
+        except OSError:
+            # exe 目录不可写（如 Program Files）：回退到用户本地数据目录
+            fallback_base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+            self.sounds_dir = os.path.join(fallback_base, "PomodoroTimer", "sounds")
+            self._ensure_sounds_dir()
+
     def _ensure_sounds_dir(self):
         """确保 sounds 目录存在"""
-        if not os.path.exists(self.sounds_dir):
-            os.makedirs(self.sounds_dir)
-    
-    def _generate_sine_wave(self, frequency, duration, volume=0.8):
-        """生成正弦波音频数据"""
-        num_samples = int(self.SAMPLE_RATE * duration)
-        samples = []
-        
-        for i in range(num_samples):
-            t = i / self.SAMPLE_RATE
-            # 添加淡入淡出效果
-            fade_samples = int(0.01 * self.SAMPLE_RATE)  # 10ms 淡入淡出
-            if i < fade_samples:
-                fade = i / fade_samples
-            elif i > num_samples - fade_samples:
-                fade = (num_samples - i) / fade_samples
-            else:
-                fade = 1.0
-            
-            value = volume * fade * math.sin(2 * math.pi * frequency * t)
-            samples.append(int(value * 32767))
-        
-        return samples
-    
+        os.makedirs(self.sounds_dir, exist_ok=True)
+
+    @staticmethod
+    def _probe_writable(directory):
+        """实际写一个临时文件探测可写性（os.access 在 Windows ACL 下不可靠）"""
+        probe = os.path.join(directory, ".write_test")
+        with open(probe, "w"):
+            pass
+        os.remove(probe)
+
     def _generate_decay_tone(self, frequency, duration, volume=0.8, decay=3.0):
         """生成带衰减的音调"""
         num_samples = int(self.SAMPLE_RATE * duration)
@@ -71,18 +69,18 @@ class SoundGenerator:
         return samples
     
     def _save_wav(self, samples, filename):
-        """保存为 WAV 文件"""
+        """保存为 WAV 文件（一次性批量打包样本，比逐样本写入快数百倍）"""
         filepath = os.path.join(self.sounds_dir, filename)
-        
+
+        clamped = [max(-32768, min(32767, s)) for s in samples]
+        data = struct.pack(f'<{len(clamped)}h', *clamped)
+
         with wave.open(filepath, 'w') as wav_file:
             wav_file.setnchannels(self.CHANNELS)
             wav_file.setsampwidth(self.SAMPLE_WIDTH)
             wav_file.setframerate(self.SAMPLE_RATE)
-            
-            for sample in samples:
-                packed = struct.pack('<h', max(-32768, min(32767, sample)))
-                wav_file.writeframes(packed)
-        
+            wav_file.writeframes(data)
+
         return filepath
     
     def generate_ding(self):

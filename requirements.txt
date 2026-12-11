@@ -1,11 +1,13 @@
 # 番茄钟应用依赖
 # Pomodoro Timer Dependencies
 
-# 音频播放库（二选一即可）
-# 推荐使用 pygame，功能更强大
-pygame>=2.5.0
+# 音频播放库（可选；不安装时 Windows 下自动使用标准库 winsound 兜底）
+# 推荐 pygame-ce：pygame 的社区分支，API 完全兼容（同样 import pygame），
+# 更新更活跃，为新版 Python（如 3.13/3.14）提供预编译 wheel。
+# 注意：pygame 与 pygame-ce 不要同时安装，二者提供同一个 pygame 包。
+pygame-ce>=2.5.0
 
-# 或者使用 playsound（更轻量，但功能较少）
-# playsound>=1.3.0
+# 如果你使用较旧的 Python（<=3.12），也可以安装原版 pygame：
+# pygame>=2.5.0
 
 # 注意：Tkinter 是 Python 标准库的一部分，无需额外安装
