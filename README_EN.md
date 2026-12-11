@@ -18,7 +18,9 @@ A clean, modern Pomodoro desktop app built with Python + Tkinter, designed for W
 - 🔔 **Interval Reminders**: Play "ding" every N minutes (default: 3 min)
 - 🎵 **Custom Sound**: Use your own MP3/WAV/OGG/FLAC files
 - 📊 **Progress Bar**: Visual countdown progress
-- 💾 **Auto-save Settings**: Remembers your preferences
+- 💾 **Auto-save Settings**: Remembers your preferences; corrupted configs self-heal to defaults
+- 🍅 **Daily Focus Counter**: Tracks completed pomodoros per day, auto-resets at midnight
+- ⌨️ **Shortcuts**: Space to start/pause, ESC to reset (suppressed while typing in inputs)
 - 🎨 **Modern Dark UI**: Beautiful dark theme design
 
 ---
@@ -36,9 +38,9 @@ Pomodoro Timer/
 │   ├── chime.wav        # Chime sound
 │   └── double_beep.wav  # Double beep sound
 ├── build.bat            # One-click build script
-├── pomodoro.spec        # PyInstaller config file
+├── PomodoroTimer.spec   # PyInstaller config file
 ├── requirements.txt     # Python dependencies
-├── pomodoro_config.json # User settings (auto-generated)
+├── pomodoro_config.json # User settings (auto-generated, git-ignored)
 ├── README.md            # Chinese documentation
 └── README_EN.md         # English documentation (this file)
 ```
@@ -51,9 +53,9 @@ Pomodoro Timer/
 | `sounds.py`            | Pure Python WAV sound generator, no external files needed |
 | `sounds/`              | Auto-generated folder with 5 built-in notification sounds |
 | `build.bat`            | Windows batch script for one-click PyInstaller packaging  |
-| `pomodoro.spec`        | PyInstaller specification file                            |
+| `PomodoroTimer.spec`   | PyInstaller specification file                            |
 | `requirements.txt`     | Python dependency list                                    |
-| `pomodoro_config.json` | JSON config storing user preferences                      |
+| `pomodoro_config.json` | JSON config storing user preferences (runtime-generated)  |
 
 ---
 
@@ -73,10 +75,13 @@ Pomodoro Timer/
 | Library     | Purpose                      | Required                     |
 | ----------- | ---------------------------- | ---------------------------- |
 | `tkinter`   | GUI framework                | ✅ Yes (bundled with Python) |
-| `pygame`    | Audio playback (recommended) | ⭕ One of these              |
-| `playsound` | Audio playback (lightweight) | ⭕ One of these              |
+| `pygame-ce` | Audio playback (recommended) | ⭕ Optional                  |
+| `winsound`  | Audio fallback               | ✅ Bundled with Windows      |
 
-> **Note**: `tkinter` is included with Python on Windows by default.
+> **Notes**:
+> - `tkinter` is included with Python on Windows by default.
+> - `pygame-ce` is the community fork of `pygame` with an identical API (same `import pygame`), actively maintained, and ships prebuilt wheels for new Python versions (3.13/3.14+). **Do not install it alongside the original pygame.**
+> - With no audio library installed, the app falls back to the stdlib `winsound` on Windows (WAV files play normally; other formats degrade to the system beep).
 
 ---
 
@@ -91,17 +96,18 @@ Download from https://www.python.org/downloads/
 ### Step 2: Install Audio Library
 
 ```bash
-# Recommended
-pip install pygame
+# Recommended (supports new Python versions)
+pip install pygame-ce
 
-# OR lightweight alternative
-pip install playsound
+# OR install from the dependency list
+pip install -r requirements.txt
 ```
 
 ### Step 3: Run the App
 
 ```bash
-cd "f:\CodeResp\Pomodoro Timer"
+# Replace with your actual project directory (the cloned/extracted Pomodoro-Timer folder)
+cd path\to\Pomodoro-Timer
 python pomodoro_timer.py
 ```
 
@@ -131,17 +137,23 @@ The app saves settings to `pomodoro_config.json`:
   "sound_path": "C:\\Users\\User\\Music\\alarm.mp3",
   "interval_minutes": 3,
   "interval_enabled": true,
-  "selected_builtin_sound": 3
+  "selected_builtin_sound": 3,
+  "completed_date": "2026-01-02",
+  "completed_count": 4
 }
 ```
 
-| Setting                  | Description                        |
-| ------------------------ | ---------------------------------- |
-| `default_minutes`        | Default countdown time in minutes  |
-| `sound_path`             | Path to custom sound file          |
-| `interval_minutes`       | Minutes between interval reminders |
-| `interval_enabled`       | Enable/disable interval reminders  |
-| `selected_builtin_sound` | Built-in sound index (1-5)         |
+| Setting                  | Description                                 |
+| ------------------------ | ------------------------------------------- |
+| `default_minutes`        | Default countdown time in minutes           |
+| `sound_path`             | Path to custom sound file                   |
+| `interval_minutes`       | Minutes between interval reminders          |
+| `interval_enabled`       | Enable/disable interval reminders           |
+| `selected_builtin_sound` | Built-in sound index (1-5, 0 = custom)      |
+| `completed_date`         | Date of the focus counter (resets daily)    |
+| `completed_count`        | Pomodoros completed today                   |
+
+If the config file is corrupted or contains invalid values, the app falls back to defaults instead of crashing.
 
 ---
 
@@ -156,16 +168,16 @@ The app saves settings to `pomodoro_config.json`:
 
 ### Audio Library Comparison
 
-| Library     | Pros                   | Cons                      |
-| ----------- | ---------------------- | ------------------------- |
-| `pygame`    | Powerful, many formats | Larger size (~10MB)       |
-| `playsound` | Lightweight, simple    | Some compatibility issues |
+| Library     | Pros                                        | Cons                |
+| ----------- | ------------------------------------------- | ------------------- |
+| `pygame-ce` | Powerful, many formats, new Python support  | Larger size (~10MB) |
+| `winsound`  | Windows stdlib, zero dependencies           | WAV only            |
 
-> **Recommendation**: Use `pygame` for better stability.
+> **Recommendation**: Use `pygame-ce` (`pip install pygame-ce`) for better stability. The original `pygame` may lack prebuilt wheels for recent Python versions.
 
 ### Fallback
 
-If no audio library is installed or playback fails, the app uses Windows system sounds.
+If pygame is not installed, or a file fails to decode/play, the app falls back automatically: WAV files play via `winsound`, everything else uses the Windows system beep — reminders are never silently lost.
 
 ---
 
@@ -186,10 +198,11 @@ pip install pyinstaller
 #### Step 2: Build
 
 ```bash
-cd "f:\CodeResp\Pomodoro Timer"
+# Replace with your actual project directory
+cd path\to\Pomodoro-Timer
 
-# Using spec file
-pyinstaller pomodoro.spec --clean
+# Using spec file (recommended)
+pyinstaller PomodoroTimer.spec --clean
 
 # OR using command line
 pyinstaller --onefile --windowed --name "PomodoroTimer" --add-data "sounds.py;." pomodoro_timer.py
@@ -229,13 +242,13 @@ dist\PomodoroTimer.exe
 
 **Possible causes**:
 
-1. No audio library installed
+1. No `pygame-ce` installed (only WAV plays via winsound in that case)
 2. File path contains non-ASCII characters
 3. Unsupported audio format
 
 **Solution**:
 
-1. Run `pip install pygame`
+1. Run `pip install pygame-ce`
 2. Move audio file to ASCII-only path
 3. Use MP3 or WAV format
 
@@ -261,17 +274,17 @@ This is common with PyInstaller. **Solution**: Add to whitelist or use code sign
 ## 📝 Technical Details
 
 - **GUI Framework**: Tkinter (Python standard library)
-- **Threading**: `threading` module for non-blocking timer
-- **Config Storage**: JSON format
-- **Audio Playback**: `pygame` / `playsound` backends
-- **Sound Generation**: Pure Python WAV synthesis
-- **System Integration**: Windows DPI awareness
+- **Timer**: Main-thread `root.after` ticks driven by a `time.monotonic()` deadline — no accumulated drift, pause/resume loses no time, all UI state stays on the main thread (no race conditions)
+- **Config Storage**: JSON with atomic writes (temp file + replace) and validation/self-healing on load
+- **Audio Playback**: `pygame` (pygame-ce) backend with `winsound` fallback; playback threads never touch Tk objects
+- **Sound Generation**: Pure Python WAV synthesis with bulk sample packing (~0.15s first-run generation)
+- **System Integration**: Windows Per-Monitor DPI awareness (set before window creation)
 
 ---
 
 ## 📜 License
 
-For personal learning and use only.
+Licensed under the MIT License (matching the badge above). Free to use, modify, and distribute — just keep the copyright notice. See [LICENSE](LICENSE).
 
 ---
 

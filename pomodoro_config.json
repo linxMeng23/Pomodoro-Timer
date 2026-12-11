@@ -1,7 +1,0 @@
-{
-  "default_minutes": 1,
-  "sound_path": "",
-  "interval_minutes": 3,
-  "interval_enabled": true,
-  "selected_builtin_sound": 3
-}

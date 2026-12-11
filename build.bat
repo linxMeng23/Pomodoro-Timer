@@ -25,11 +25,17 @@ if errorlevel 1 (
     )
 )
 
-REM 检查 pygame 是否安装
-pip show pygame >nul 2>&1
+REM 检查 pygame 是否安装（pygame-ce 提供相同的 pygame 包名，且支持新版 Python）
+python -c "import pygame" >nul 2>&1
 if errorlevel 1 (
-    echo [信息] 正在安装 pygame...
-    pip install pygame
+    echo [信息] 正在安装 pygame-ce...
+    pip install pygame-ce
+    if errorlevel 1 (
+        echo [错误] pygame 安装失败，打包出的程序将没有声音。
+        echo        原版 pygame 可能没有当前 Python 版本的 wheel，请改用 pygame-ce。
+        pause
+        exit /b 1
+    )
 )
 
 echo.
@@ -37,7 +43,7 @@ echo [信息] 开始打包...
 echo.
 
 REM 使用 spec 文件打包
-pyinstaller pomodoro.spec --clean
+pyinstaller PomodoroTimer.spec --clean
 
 if errorlevel 1 (
     echo.
@@ -51,7 +57,7 @@ echo ============================================
 echo     打包完成！
 echo ============================================
 echo.
-echo 可执行文件位置：dist\番茄钟.exe
+echo 可执行文件位置：dist\PomodoroTimer.exe
 echo.
 echo 首次运行时，程序会自动在同目录下生成：
 echo   - sounds\ 文件夹（内置铃声）

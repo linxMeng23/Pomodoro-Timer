@@ -18,7 +18,9 @@
 - 🔔 **间隔提醒**：每隔 N 分钟播放"叮"声提醒，帮助保持专注（默认每 3 分钟）
 - 🎵 **自定义铃声**：支持选择本地音频文件作为结束提示铃声（MP3/WAV/OGG/FLAC）
 - 📊 **进度条显示**：直观显示倒计时进度
-- 💾 **配置保存**：自动保存用户设置（时间、铃声、间隔提醒）
+- 💾 **配置保存**：自动保存用户设置（时间、铃声、间隔提醒），损坏时自动回退默认值
+- 🍅 **今日专注计数**：记录当天完成的番茄数，跨天自动清零
+- ⌨️ **快捷键**：空格开始/暂停，ESC 重置（输入框聚焦时不会误触发）
 - 🎨 **现代界面**：美观的深色主题界面设计
 
 ---
@@ -36,9 +38,9 @@ Pomodoro Timer/
 │   ├── chime.wav        # 风铃声
 │   └── double_beep.wav  # 双响声
 ├── build.bat            # 一键打包脚本
-├── pomodoro.spec        # PyInstaller 配置文件
+├── PomodoroTimer.spec   # PyInstaller 配置文件
 ├── requirements.txt     # Python 依赖库列表
-├── pomodoro_config.json # 用户配置文件（运行后自动生成）
+├── pomodoro_config.json # 用户配置文件（运行后自动生成，不入库）
 ├── README.md            # 中文说明文档（本文件）
 └── README_EN.md         # 英文说明文档
 ```
@@ -51,9 +53,9 @@ Pomodoro Timer/
 | `sounds.py`            | 内置铃声生成模块，使用纯 Python 生成 WAV 格式提示音 |
 | `sounds/`              | 内置铃声文件夹，首次运行时自动生成                  |
 | `build.bat`            | Windows 一键打包脚本                                |
-| `pomodoro.spec`        | PyInstaller 打包配置文件                            |
+| `PomodoroTimer.spec`   | PyInstaller 打包配置文件                            |
 | `requirements.txt`     | 依赖列表                                            |
-| `pomodoro_config.json` | 用户配置文件                                        |
+| `pomodoro_config.json` | 用户配置文件（运行时自动生成，已被 git 忽略）         |
 
 ---
 
@@ -73,10 +75,13 @@ Pomodoro Timer/
 | 库名        | 用途             | 是否必需               |
 | ----------- | ---------------- | ---------------------- |
 | `tkinter`   | GUI 图形界面     | ✅ 必需（Python 自带） |
-| `pygame`    | 音频播放（推荐） | ⭕ 二选一              |
-| `playsound` | 音频播放（轻量） | ⭕ 二选一              |
+| `pygame-ce` | 音频播放（推荐） | ⭕ 可选                |
+| `winsound`  | 音频兜底         | ✅ Windows 自带        |
 
-> **注意**：`tkinter` 是 Python 标准库的一部分，在 Windows 上默认已安装。
+> **注意**：
+> - `tkinter` 是 Python 标准库的一部分，在 Windows 上默认已安装。
+> - `pygame-ce` 是 `pygame` 的社区分支，API 完全兼容（同样 `import pygame`），更新更活跃，为新版 Python（3.13/3.14 等）提供预编译 wheel。**不要与原版 pygame 同时安装**。
+> - 未安装任何音频库时，Windows 下自动使用标准库 `winsound` 兜底（WAV 可正常播放，其他格式退化为系统提示音）。
 
 ---
 
@@ -94,17 +99,18 @@ Pomodoro Timer/
 打开命令提示符（CMD）或 PowerShell，运行以下命令：
 
 ```bash
-# 安装 pygame（推荐）
-pip install pygame
+# 安装 pygame-ce（推荐，支持新版 Python）
+pip install pygame-ce
 
-# 或者安装 playsound（更轻量）
-pip install playsound
+# 或者按依赖清单安装
+pip install -r requirements.txt
 ```
 
 ### 步骤 3：运行程序
 
 ```bash
-cd "f:\CodeResp\Pomodoro Timer"
+# 替换为你的实际项目目录（克隆/解压后的 Pomodoro-Timer 文件夹）
+cd path\to\Pomodoro-Timer
 python pomodoro_timer.py
 ```
 
@@ -158,17 +164,23 @@ python pomodoro_timer.py
   "sound_path": "C:\\Users\\用户名\\Music\\alarm.mp3",
   "interval_minutes": 3,
   "interval_enabled": true,
-  "selected_builtin_sound": 3
+  "selected_builtin_sound": 3,
+  "completed_date": "2026-01-02",
+  "completed_count": 4
 }
 ```
 
-| 配置项                   | 说明                     |
-| ------------------------ | ------------------------ |
-| `default_minutes`        | 默认倒计时分钟数         |
-| `sound_path`             | 自定义铃声文件的完整路径 |
-| `interval_minutes`       | 间隔提醒分钟数           |
-| `interval_enabled`       | 是否启用间隔提醒         |
-| `selected_builtin_sound` | 内置铃声序号（1-5）      |
+| 配置项                   | 说明                             |
+| ------------------------ | -------------------------------- |
+| `default_minutes`        | 默认倒计时分钟数                 |
+| `sound_path`             | 自定义铃声文件的完整路径         |
+| `interval_minutes`       | 间隔提醒分钟数                   |
+| `interval_enabled`       | 是否启用间隔提醒                 |
+| `selected_builtin_sound` | 内置铃声序号（1-5，0 表示自定义）|
+| `completed_date`         | 专注计数对应的日期（跨天自动清零）|
+| `completed_count`        | 当日完成的番茄数                 |
+
+配置文件损坏或字段类型错误时，程序会自动回退到默认值，不会崩溃。
 
 ---
 
@@ -183,16 +195,16 @@ python pomodoro_timer.py
 
 ### 音频库选择
 
-| 库          | 优点                 | 缺点                 |
-| ----------- | -------------------- | -------------------- |
-| `pygame`    | 功能强大，支持格式多 | 体积较大（约 10MB）  |
-| `playsound` | 轻量简单             | 部分版本有兼容性问题 |
+| 库          | 优点                                   | 缺点                 |
+| ----------- | -------------------------------------- | -------------------- |
+| `pygame-ce` | 功能强大，支持格式多，支持新版 Python  | 体积较大（约 10MB）  |
+| `winsound`  | Windows 标准库，零依赖                 | 仅支持 WAV           |
 
-> **推荐**：使用 `pygame`，稳定性和兼容性更好。
+> **推荐**：使用 `pygame-ce`（`pip install pygame-ce`），稳定性和兼容性更好。原版 `pygame` 在较新的 Python 上可能没有预编译包。
 
 ### 备用方案
 
-如果未安装任何音频库，或音频文件无法播放，程序会自动使用 Windows 系统提示音。
+如果未安装 pygame，或音频文件解码/播放失败，程序会自动回退：WAV 文件用 `winsound` 播放，其他情况使用 Windows 系统提示音，确保提醒不会静默丢失。
 
 ---
 
@@ -213,9 +225,13 @@ pip install pyinstaller
 #### 步骤 2：执行打包命令
 
 ```bash
-cd "f:\CodeResp\Pomodoro Timer"
+# 替换为你的实际项目目录
+cd path\to\Pomodoro-Timer
 
-# 使用命令行参数打包
+# 使用 spec 文件打包（推荐）
+pyinstaller PomodoroTimer.spec --clean
+
+# 或使用命令行参数打包
 pyinstaller --onefile --windowed --name "PomodoroTimer" --add-data "sounds.py;." pomodoro_timer.py
 ```
 
@@ -255,13 +271,13 @@ dist\PomodoroTimer.exe
 
 **可能原因**：
 
-1. 未安装 `pygame` 或 `playsound`
+1. 未安装 `pygame-ce`（此时仅 WAV 能通过 winsound 播放）
 2. 音频文件路径包含中文或特殊字符
 3. 音频文件格式不支持
 
 **解决方法**：
 
-1. 运行 `pip install pygame` 安装音频库
+1. 运行 `pip install pygame-ce` 安装音频库
 2. 将音频文件移动到纯英文路径
 3. 使用 MP3 或 WAV 格式的音频文件
 
@@ -290,17 +306,17 @@ PomodoroTimer.exe
 ## 📝 技术细节
 
 - **GUI 框架**：Tkinter（Python 标准库）
-- **多线程**：使用 `threading` 模块进行计时，避免阻塞 UI
-- **配置存储**：JSON 格式本地存储
-- **音频播放**：支持 `pygame` 和 `playsound` 两种后端
-- **铃声生成**：纯 Python 合成 WAV 音频
-- **系统集成**：支持 Windows DPI 感知
+- **计时机制**：主线程 `root.after` + `time.monotonic()` 截止时间驱动，无累积误差；暂停/继续不丢失时间；所有 UI 状态只在主线程读写，无线程竞态
+- **配置存储**：JSON 格式本地存储，原子写入（临时文件 + 替换），加载时自动校验修复
+- **音频播放**：`pygame`（pygame-ce）后端，`winsound` 兜底；播放线程不触碰任何 Tk 对象
+- **铃声生成**：纯 Python 合成 WAV 音频，批量打包样本，首次生成约 0.15 秒
+- **系统集成**：Windows Per-Monitor DPI 感知（在创建窗口前设置）
 
 ---
 
 ## 📜 许可证
 
-本项目仅供个人学习和使用。
+本项目基于 MIT 许可证开源（与顶部徽章一致）。欢迎自由使用、修改和分发，保留版权声明即可。
 
 ---
 

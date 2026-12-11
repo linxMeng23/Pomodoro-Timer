@@ -1,18 +1,19 @@
-# Ignore everything
-*
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
 
-# Unignore files in the project root
-!pomodoro_timer.py
-!sounds.py
-!build.bat
-!pomodoro.spec
-!requirements.txt
-!pomodoro_config.json
-!README.md
-!README_EN.md
-!.gitignore
+# PyInstaller 构建产物
+build/
+dist/
 
-# Unignore sounds directory and its contents
-!sounds/
-!sounds/*.wav
-# 
+# 运行时生成的用户数据（首次运行自动生成）
+pomodoro_config.json
+sounds/
+
+# 本地工具 / 编辑器
+.claude/
+.vscode/
+.idea/
