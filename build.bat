@@ -8,7 +8,7 @@ echo.
 REM 检查 Python 是否安装
 python --version >nul 2>&1
 if errorlevel 1 (
-    echo [错误] 未找到 Python，请先安装 Python 3.8+
+    echo [错误] 未找到 Python，请先安装 Python 3.10+
     pause
     exit /b 1
 )
@@ -59,9 +59,10 @@ echo ============================================
 echo.
 echo 可执行文件位置：dist\PomodoroTimer.exe
 echo.
-echo 首次运行时，程序会自动在同目录下生成：
-echo   - sounds\ 文件夹（内置铃声）
-echo   - pomodoro_config.json（配置文件）
+echo 首次运行时，程序默认在 %%LOCALAPPDATA%%\PomodoroTimer\ 下生成：
+echo   - sounds\ 文件夹（内置铃声缓存）
+echo   - settings.v2.json（配置文件）
+echo 便携模式（同目录有 pomodoro_portable.flag 或旧 pomodoro_config.json）则生成在 exe 同目录下。
 echo.
 
 REM 打开输出目录

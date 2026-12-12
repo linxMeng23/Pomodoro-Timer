@@ -2,7 +2,7 @@
 
 一个简洁美观的个人番茄钟桌面应用，基于 Python + Tkinter 开发，专为 Windows 11 设计。
 
-![Python Version](https://img.shields.io/badge/Python-3.8+-blue.svg)
+![Python Version](https://img.shields.io/badge/Python-3.10+-blue.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
@@ -29,33 +29,30 @@
 
 ```
 Pomodoro Timer/
-├── pomodoro_timer.py    # 主程序文件
-├── sounds.py            # 内置铃声生成模块
-├── sounds/              # 内置铃声文件夹（运行后自动生成）
-│   ├── ding.wav         # 叮声（间隔提醒用）
-│   ├── bell.wav         # 钟声
-│   ├── alarm.wav        # 闹钟声
-│   ├── chime.wav        # 风铃声
-│   └── double_beep.wav  # 双响声
+├── pomodoro_timer.py    # 兼容入口：DPI、组装对象、主循环
+├── pomodoro/            # 分层架构包
+│   ├── domain.py        # 纯计时状态机（可无窗口/声卡测试）
+│   ├── controller.py    # 应用控制器：命令串行化、完成结算、每日计数
+│   ├── ports.py         # 时钟/调度/设置/音频接口
+│   ├── tk_view.py       # Tk 视图：控件、输入、快捷键、渲染、弹窗
+│   ├── tk_scheduler.py  # after/after_cancel 调度适配器
+│   ├── settings.py      # v2 设置 + v1 兼容迁移 + 原子保存
+│   ├── paths.py         # 程序目录/用户目录解析
+│   ├── audio.py         # 音频服务：优先级队列、降级、安全关闭
+│   └── tones.py         # WAV 合成与缓存（按需生成、损坏重建）
+├── sounds.py            # 内置铃声兼容层（实现已迁入 pomodoro/tones.py）
+├── tests/               # 自动化测试（假时钟/假调度器 + Tk 冒烟）
 ├── build.bat            # 一键打包脚本
 ├── PomodoroTimer.spec   # PyInstaller 配置文件
 ├── requirements.txt     # Python 依赖库列表
-├── pomodoro_config.json # 用户配置文件（运行后自动生成，不入库）
+├── requirements.lock.txt# 发布锁定清单（构建环境版本固定）
 ├── README.md            # 中文说明文档（本文件）
 └── README_EN.md         # 英文说明文档
 ```
 
-### 文件说明
-
-| 文件                   | 作用                                                |
-| ---------------------- | --------------------------------------------------- |
-| `pomodoro_timer.py`    | 主程序文件，包含完整的番茄钟应用代码                |
-| `sounds.py`            | 内置铃声生成模块，使用纯 Python 生成 WAV 格式提示音 |
-| `sounds/`              | 内置铃声文件夹，首次运行时自动生成                  |
-| `build.bat`            | Windows 一键打包脚本                                |
-| `PomodoroTimer.spec`   | PyInstaller 打包配置文件                            |
-| `requirements.txt`     | 依赖列表                                            |
-| `pomodoro_config.json` | 用户配置文件（运行时自动生成，已被 git 忽略）         |
+运行时数据（不入库）：默认在 `%LOCALAPPDATA%\PomodoroTimer\` 下生成
+`settings.v2.json` 与 `sounds\`；程序目录存在旧配置或 `pomodoro_portable.flag`
+时启用便携模式，数据写在程序目录。
 
 ---
 
@@ -63,7 +60,7 @@ Pomodoro Timer/
 
 ### Python 版本
 
-- **Python 3.8+**（推荐 Python 3.10 或更高版本）
+- **Python 3.10+**（CI 在 3.10 与 3.14 上验证；更旧版本未测试，且 pygame-ce 预编译包仅覆盖较新 Python）
 - 可以在命令行输入 `python --version` 查看当前版本
 
 ### 操作系统
@@ -156,31 +153,38 @@ python pomodoro_timer.py
 
 ## ⚙️ 配置文件
 
-程序会在同目录下生成 `pomodoro_config.json` 配置文件：
+新版使用 v2 格式 `settings.v2.json`（默认在 `%LOCALAPPDATA%\PomodoroTimer\`，
+便携模式在程序目录）：
 
 ```json
 {
-  "default_minutes": 25,
-  "sound_path": "C:\\Users\\用户名\\Music\\alarm.mp3",
-  "interval_minutes": 3,
-  "interval_enabled": true,
-  "selected_builtin_sound": 3,
-  "completed_date": "2026-01-02",
-  "completed_count": 4
+  "schema_version": 2,
+  "timer": {
+    "focus_minutes": 25,
+    "interval_minutes": 3,
+    "interval_enabled": true
+  },
+  "audio": {
+    "selection": "alarm",
+    "custom_path": "C:\\Users\\用户名\\Music\\alarm.mp3"
+  },
+  "daily": { "date": "2026-12-12", "count": 4 }
 }
 ```
 
-| 配置项                   | 说明                             |
-| ------------------------ | -------------------------------- |
-| `default_minutes`        | 默认倒计时分钟数                 |
-| `sound_path`             | 自定义铃声文件的完整路径         |
-| `interval_minutes`       | 间隔提醒分钟数                   |
-| `interval_enabled`       | 是否启用间隔提醒                 |
-| `selected_builtin_sound` | 内置铃声序号（1-5，0 表示自定义）|
-| `completed_date`         | 专注计数对应的日期（跨天自动清零）|
-| `completed_count`        | 当日完成的番茄数                 |
+| 配置项                    | 说明                                        |
+| ------------------------- | ------------------------------------------- |
+| `timer.focus_minutes`     | 默认倒计时分钟数（1-999）                   |
+| `timer.interval_minutes`  | 间隔提醒分钟数（1-999）                     |
+| `timer.interval_enabled`  | 是否启用间隔提醒                            |
+| `audio.selection`         | 稳定 ID：custom/ding/bell/alarm/chime/double_beep |
+| `audio.custom_path`       | 自定义铃声完整路径（丢失时临时用闹钟，不清除）|
+| `daily.date` / `daily.count` | 当日专注计数（跨天自动清零）             |
 
-配置文件损坏或字段类型错误时，程序会自动回退到默认值，不会崩溃。
+**旧版兼容**：首次运行自动读取旧 `pomodoro_config.json` 并迁移（原件保留，
+迁移幂等，只继承当天计数）；退出时反向导出旧格式，回退旧版 EXE 不丢设置。
+配置损坏或未知更高版本时保留原件、用默认值运行，不静默覆盖。
+保存失败时状态栏显示"本次设置未保存"，内存数据保留供重试。
 
 ---
 
@@ -255,7 +259,7 @@ dist\PomodoroTimer.exe
 
 ### 打包后的使用说明
 
-1. **首次运行**：程序会自动在 exe 所在目录创建 `sounds/` 文件夹和配置文件
+1. **首次运行**：默认在 `%LOCALAPPDATA%\PomodoroTimer\` 下创建 `settings.v2.json` 与 `sounds\` 文件夹（内置铃声缓存）；仅便携模式（exe 同目录存在 `pomodoro_portable.flag` 或旧 `pomodoro_config.json`）时才写在 exe 所在目录
 2. **分发给他人**：只需复制 `PomodoroTimer.exe` 即可，无需安装 Python
 3. **文件大小**：打包后约 30 MB（包含 pygame 库）
 
@@ -305,12 +309,28 @@ PomodoroTimer.exe
 
 ## 📝 技术细节
 
-- **GUI 框架**：Tkinter（Python 标准库）
-- **计时机制**：主线程 `root.after` + `time.monotonic()` 截止时间驱动，无累积误差；暂停/继续不丢失时间；所有 UI 状态只在主线程读写，无线程竞态
-- **配置存储**：JSON 格式本地存储，原子写入（临时文件 + 替换），加载时自动校验修复
-- **音频播放**：`pygame`（pygame-ce）后端，`winsound` 兜底；播放线程不触碰任何 Tk 对象
-- **铃声生成**：纯 Python 合成 WAV 音频，批量打包样本，首次生成约 0.15 秒
-- **系统集成**：Windows Per-Monitor DPI 感知（在创建窗口前设置）
+- **架构**：纯计时状态机（domain）→ 应用控制器（controller）→ Tk 视图（tk_view），系统能力经接口（ports）注入；计时规则可无窗口/声卡测试
+- **计时机制**：整数纳秒单调时钟截止时间；`after(200ms)` 只负责唤醒，显示才取整；暂停按点击时刻取样精确余量，反复暂停零漂移；回调代号 + 会话 ID 防旧回调复活
+- **间隔提醒**：按有效专注时长整数倍触发，序号去重；一次跨过多个节点只提示最近一次；关闭期间推进序号不追补
+- **配置存储**：v2 JSON，原子写入 + 读回校验；v1 自动迁移（幂等、原件保留）与回退导出；单实例互斥
+- **音频服务**：单一工作线程拥有播放资源，有界优先级队列（完成 > 间隔 > 试听，试听去重）；pygame → winsound(WAV) → 系统提示音三级降级；关闭由资源所有者线程释放 mixer
+- **铃声缓存**：按需生成、WAV 结构校验、损坏原子重建；缓存不可写跳过合成不阻塞启动
+- **系统集成**：Windows Per-Monitor DPI 感知（创建窗口前设置，64 位伪句柄正确传参）；窗口按内容自适应防高 DPI 裁切
+
+## 🧪 测试
+
+```bash
+python -m pip install -r requirements.lock.txt
+python -m pytest tests/ -q
+```
+
+- `test_timer.py`：状态转换表逐行覆盖（假时钟，无真实等待）
+- `test_controller.py`：乱序/过期回调、弹窗重入、跨午夜、保存失败重试、关闭语义
+- `test_settings.py`：v1↔v2 来回转换、迁移幂等、损坏/未知版本保护
+- `test_audio.py`：优先级、降级、损坏缓存重建、播放中安全关闭
+- `test_tk_smoke.py`：真实窗口冒烟（需 Windows 桌面环境）
+
+CI（`.github/workflows/ci.yml`）：Windows 上跑纯逻辑测试（Python 3.10/3.14 矩阵）+ Tk 冒烟 + PyInstaller 打包并记录 EXE 校验和。
 
 ---
 
