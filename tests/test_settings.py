@@ -106,6 +106,13 @@ class TestStore:
         assert store.status == "UNKNOWN_VERSION"
         assert cfg["timer"]["focus_minutes"] == 25  # 默认值运行
         assert path.read_bytes() == original       # 不覆盖
+        # 回归:首次普通保存/导出也不得覆盖高版本原件
+        assert store.save(cfg) is False
+        assert path.read_bytes() == original
+        legacy = tmp_path / V1_FILENAME
+        store.legacy_path = str(legacy)
+        assert store.export_legacy(cfg) is False
+        assert not legacy.exists()
 
     def test_corrupt_v2_preserved(self, tmp_path):
         path = tmp_path / V2_FILENAME
@@ -114,6 +121,9 @@ class TestStore:
         cfg = store.load()
         assert store.status == "CORRUPT"
         assert cfg == defaults(TODAY)
+        assert path.read_text(encoding="utf-8") == "{broken json"
+        # 回归:保存不得把损坏原件替换成默认值
+        assert store.save(cfg) is False
         assert path.read_text(encoding="utf-8") == "{broken json"
 
     def test_corrupt_v1_preserved(self, tmp_path):

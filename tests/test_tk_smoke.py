@@ -137,6 +137,14 @@ class TestNormalFlow:
         view._on_space(ev)
         assert ctrl.state.phase is Phase.PAUSED
 
+    def test_quick_then_reset_keeps_display_and_entry_agree(self, app):
+        # 回归:快捷 45 分后重置,大显示不得跳回配置默认 25:00
+        ctrl, view, _, _ = app
+        view._quick(45)
+        ctrl.reset()
+        assert view.timer_label.cget("text") == "45:00"
+        assert view.time_entry.get() == "45"
+
 
 class TestSoundPath:
     def test_same_name_in_cwd_not_played(self, app, tmp_path, monkeypatch):

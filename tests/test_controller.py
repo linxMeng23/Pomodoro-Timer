@@ -239,6 +239,27 @@ class TestDailyCount:
         assert settings.data["daily"]["count"] == 0
         assert settings.data["daily"]["date"] == "2026-12-12"
         assert renders[-1].daily_count == 0
+    def test_rollover_survives_session_start(self):
+        # 回归:先开始会话(generation 已增长)再跨午夜,跨日链不得断裂
+        ctrl, clock, sched, settings, _, renders, _ = make()
+        clock.date = "2026-12-11"
+        ctrl.config["daily"]["date"] = "2026-12-11"
+        ctrl.config["daily"]["count"] = 4
+        assert ctrl.start(25, 3)
+        clock.date = "2026-12-12"
+        sched.fire_all()  # 触发到期 rollover(及 tick)
+        assert ctrl.config["daily"] == {"date": "2026-12-12", "count": 0}
+        assert settings.data["daily"]["count"] == 0
+        assert sched.pending  # 仍有待触发回调,链条未断
+
+    def test_start_honors_persisted_interval_disabled(self):
+        ctrl, clock, sched, _, audio, _, _ = make(
+            initial={"timer": {"interval_enabled": False}})
+        assert ctrl.start(25, 3)
+        assert ctrl.state.interval_enabled is False
+        clock.ns = 4 * MIN
+        sched.fire_all()
+        assert not any(kind == "interval" for kind, _ in audio.plays)
 
 
 class TestSaveFailure:

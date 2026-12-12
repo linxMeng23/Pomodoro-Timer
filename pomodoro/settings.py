@@ -159,6 +159,7 @@ class SettingsStore:
         self.today = today
         self.status = "OK"
         self.last_error = ""
+        self._preserve_v2 = False  # 未知版本/损坏的 v2 原件保护:禁止任何覆盖写入
 
     @property
     def v2_path(self) -> str:
@@ -174,11 +175,13 @@ class SettingsStore:
                 version = raw.get("schema_version") if isinstance(raw, dict) else None
                 if isinstance(version, int) and version > SCHEMA_VERSION:
                     self.status = "UNKNOWN_VERSION"  # 保留原件,不覆盖
+                    self._preserve_v2 = True
                     return defaults(today)
                 self.status = "OK"
                 return sanitize_v2(raw, today)
             except Exception as e:
                 self.status = "CORRUPT"  # 保留原件,不静默覆盖
+                self._preserve_v2 = True
                 self.last_error = str(e)
                 return defaults(today)
         # 2) 旧文件迁移(原件不动)
@@ -204,6 +207,9 @@ class SettingsStore:
         if not self.directory:
             self.status = "NO_STORAGE"
             return False
+        if self._preserve_v2 or self.status == "UNKNOWN_VERSION":
+            # 高版本/损坏原件零容忍:拒绝覆盖,状态保持以便界面提示保存失败
+            return False
         cfg = sanitize_v2(config, self.today)
         ok = _atomic_write(self.v2_path, cfg)
         if not ok:
@@ -214,7 +220,7 @@ class SettingsStore:
 
     def export_legacy(self, config: dict) -> bool:
         """回退兼容导出:先备份旧文件再替换;失败保留两份原件。"""
-        if not self.legacy_path:
+        if not self.legacy_path or self._preserve_v2 or self.status == "UNKNOWN_VERSION":
             return False
         data = export_v1(config)
         try:

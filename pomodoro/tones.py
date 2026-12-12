@@ -100,13 +100,20 @@ GENERATORS = {
 
 
 def wav_valid(path: str) -> bool:
-    """检查缓存 WAV 结构是否完整可读(仅凭存在判断会放过截断/损坏文件)"""
+    """检查缓存 WAV 是否完整:头部参数正确且实际帧数与头部声明一致。
+
+    仅查头部会放过尾部截断(头部完好、数据缺失),故实际读回全部帧核对长度。
+    """
     try:
         with wave.open(path, "rb") as w:
-            return (w.getnchannels() == CHANNELS
+            if not (w.getnchannels() == CHANNELS
                     and w.getsampwidth() == SAMPLE_WIDTH
-                    and w.getframerate() == SAMPLE_RATE
-                    and w.getnframes() > 0)
+                    and w.getframerate() == SAMPLE_RATE):
+                return False
+            n = w.getnframes()
+            if n <= 0:
+                return False
+            return len(w.readframes(n)) == n * CHANNELS * SAMPLE_WIDTH
     except Exception:
         return False
 

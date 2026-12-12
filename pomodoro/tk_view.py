@@ -213,6 +213,7 @@ class TkView:
     def _quick(self, minutes):
         if self.ctrl.state.phase in (Phase.RUNNING, Phase.PAUSED):
             return
+        self.ctrl.set_default_minutes(minutes)
         self.time_entry.delete(0, tk.END)
         self.time_entry.insert(0, str(minutes))
         self.timer_label.config(text=f"{minutes:02d}:00")

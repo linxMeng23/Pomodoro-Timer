@@ -79,11 +79,12 @@ class Controller:
         if self._closed:
             return False
         cmd = Command(CommandType.START, focus_minutes, interval_minutes,
-                      bool(self.config.get("interval_enabled", True)))
+                      bool(self.config["timer"]["interval_enabled"]))
         new_state, events = transition(self.state, cmd, self.clock.now_ns())
         if new_state is self.state:
             return False  # 输入非法或状态不允许
         self.state = new_state
+        self._roll_daily_count()
         self.default_minutes = focus_minutes
         self.config["timer"]["focus_minutes"] = focus_minutes
         self.config["timer"]["interval_minutes"] = interval_minutes
@@ -112,6 +113,11 @@ class Controller:
         self._cancel_tick()
         self._cancel_reminder_restore()
         self._emit()
+
+    def set_default_minutes(self, minutes: int):
+        """快捷按钮选择的空闲时长;仅同步待开始时长,不立即持久化(Start 时保存)"""
+        if 1 <= int(minutes) <= 999:
+            self.default_minutes = int(minutes)
 
     def set_interval_enabled(self, enabled: bool):
         if self._closed:
@@ -223,13 +229,14 @@ class Controller:
         self._status_override = None
 
     def _schedule_rollover(self):
-        gen = self._generation
+        # 跨日检查与计时刷新解耦:不共享 _generation(它会随 start/resume 增长),
+        # 否则首个会话后链路永久失效。close() 已取消句柄并置 _closed。
         self._rollover_handle = self.scheduler.schedule(
-            ROLLOVER_CHECK_MS, lambda: self._on_rollover(gen))
+            ROLLOVER_CHECK_MS, lambda: self._on_rollover())
 
-    def _on_rollover(self, gen: int):
+    def _on_rollover(self):
         self._rollover_handle = None
-        if self._closed or gen != self._generation:
+        if self._closed:
             return
         before = self.config.get("daily", {}).get("count", 0)
         self._roll_daily_count()

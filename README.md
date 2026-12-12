@@ -259,7 +259,7 @@ dist\PomodoroTimer.exe
 
 ### 打包后的使用说明
 
-1. **首次运行**：程序会自动在 exe 所在目录创建 `sounds/` 文件夹和配置文件
+1. **首次运行**：默认在 `%LOCALAPPDATA%\PomodoroTimer\` 下创建 `settings.v2.json` 与 `sounds\` 文件夹（内置铃声缓存）；仅便携模式（exe 同目录存在 `pomodoro_portable.flag` 或旧 `pomodoro_config.json`）时才写在 exe 所在目录
 2. **分发给他人**：只需复制 `PomodoroTimer.exe` 即可，无需安装 Python
 3. **文件大小**：打包后约 30 MB（包含 pygame 库）
 

@@ -32,6 +32,7 @@ class AudioService:
         self._mixer_ready = False
         self._active_channels = []   # (channel, sound) 保活引用
         self._winsound = None
+        self._stop_requested = threading.Event()
         self.backend = "none"
         self._thread.start()
 
@@ -60,7 +61,31 @@ class AudioService:
         try:
             self._inbox.put_nowait(item)
         except queue.Full:
-            # 队列满:丢弃最低优先级请求,保证完成提醒能进队
+            # 挤出最低优先级项(数字越大越低),保证完成提醒能进队
+            kept, worst = [], None
+            try:
+                while True:
+                    old = self._inbox.get_nowait()
+                    if worst is None or old[0] > worst[0] or (old[0] == worst[0] and old[1] > worst[1]):
+                        if worst is not None:
+                            kept.append(worst)
+                        worst = old
+                    else:
+                        kept.append(old)
+            except queue.Empty:
+                pass
+            evict = worst is not None and item[0] < worst[0]
+            for old in kept:
+                try:
+                    self._inbox.put_nowait(old)
+                except queue.Full:
+                    pass
+            if evict:
+                try:
+                    self._inbox.put_nowait(item)
+                    return
+                except queue.Full:
+                    pass
             self._errors.put(("AUDIO_QUEUE_FULL", kind))
 
     def poll_errors(self):
@@ -74,9 +99,9 @@ class AudioService:
         return out
 
     def shutdown(self, timeout: float = 2.0):
-        if not self._accepting:
-            return
         self._accepting = False
+        # 兜底旗标:队列满时 shutdown 项可能塞不进去,worker 每轮轮询它 teardown
+        self._stop_requested.set()
         try:
             self._inbox.put_nowait((-1, self._seq + 1, "shutdown", None))
         except queue.Full:
@@ -90,9 +115,18 @@ class AudioService:
             try:
                 _, _, kind, path = self._inbox.get(timeout=0.1)
             except queue.Empty:
+                if self._stop_requested.is_set():
+                    self._stop_all()
+                    self._release_mixer()
+                    return
                 self._reap_channels()
                 continue
             if kind == "shutdown":
+                self._stop_all()
+                self._release_mixer()
+                return
+            if self._stop_requested.is_set():
+                # 关闭兜底触发:丢弃剩余待播项并 teardown
                 self._stop_all()
                 self._release_mixer()
                 return
@@ -101,6 +135,16 @@ class AudioService:
             except Exception as e:
                 self._errors.put(("AUDIO_PLAY_FAILED", f"{kind}: {type(e).__name__}"))
                 self._beep()
+
+    def _load_winsound(self):
+        """懒加载标准库 winsound(仅 Windows);失败保持 None"""
+        if self._winsound is None and sys.platform == "win32":
+            try:
+                import winsound
+                self._winsound = winsound
+            except Exception:
+                self._winsound = None
+        return self._winsound
 
     def _ensure_backend(self):
         if self._mixer_ready or self._pygame is False:
@@ -114,56 +158,66 @@ class AudioService:
         except Exception as e:
             self._pygame = False
             self._errors.put(("AUDIO_UNAVAILABLE", f"pygame: {type(e).__name__}"))
-            if sys.platform == "win32":
-                try:
-                    import winsound
-                    self._winsound = winsound
-                    self.backend = "winsound"
-                except Exception:
-                    self.backend = "none"
+            if self._load_winsound() is not None:
+                self.backend = "winsound"
+            else:
+                self.backend = "none"
+
+    def _drain_lower_priority(self):
+        """完成派发时清掉队列里的 preview/interval,只保留 complete/shutdown"""
+        kept = []
+        try:
+            while True:
+                old = self._inbox.get_nowait()
+                if old[2] in ("complete", "shutdown"):
+                    kept.append(old)
+        except queue.Empty:
+            pass
+        for old in kept:
+            try:
+                self._inbox.put_nowait(old)
+            except queue.Full:
+                pass
 
     def _dispatch(self, kind: str, path: Optional[str]):
         self._ensure_backend()
-        if kind == "complete":
-            # 完成提醒优先:停掉仍在播的试听/间隔
-            self._stop_all()
         if not path or not os.path.exists(path):
             if kind != "preview" or path:
                 self._errors.put(("CUSTOM_SOUND_MISSING", kind))
             self._beep()
             return
+        if kind == "complete":
+            self._drain_lower_priority()
+        # 一次只响一个:停掉当前声音再播新的(试听重复点击不重叠)
+        self._stop_all()
         if self._mixer_ready:
             try:
                 sound = self._pygame.mixer.Sound(path)
                 channel = sound.play()
                 if channel is None:
-                    # 声道占满:complete 已停掉其他声音仍满则降级提示音
-                    if kind == "complete":
-                        self._beep()
+                    # 声道占满:所有类型都降级提示音并回报诊断
+                    self._errors.put(("AUDIO_CHANNELS_BUSY", kind))
+                    self._beep()
                     return
                 self._active_channels.append((channel, sound))
                 return
             except Exception as e:
                 self._errors.put(("AUDIO_DECODE_FAILED", f"{type(e).__name__}"))
-        # winsound 兜底:仅 WAV
-        if self._winsound is not None and path.lower().endswith(".wav"):
+        # winsound 兜底:仅 WAV(解码失败时也要懒加载后重试)
+        winsound = self._load_winsound()
+        if winsound is not None and path.lower().endswith(".wav"):
             try:
-                self._winsound.PlaySound(path, self._winsound.SND_FILENAME | self._winsound.SND_ASYNC)
+                winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
                 return
             except Exception:
                 pass
         self._beep()
 
     def _beep(self):
-        if self._winsound is None and sys.platform == "win32":
+        winsound = self._load_winsound()
+        if winsound is not None:
             try:
-                import winsound
-                self._winsound = winsound
-            except Exception:
-                return
-        if self._winsound is not None:
-            try:
-                self._winsound.MessageBeep(self._winsound.MB_ICONEXCLAMATION)
+                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
             except Exception:
                 pass
 

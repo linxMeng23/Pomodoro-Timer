@@ -232,7 +232,7 @@ dist\PomodoroTimer.exe
 
 ### After Building
 
-1. **First Run**: Auto-creates `sounds/` folder and config file in EXE directory
+1. **First Run**: By default creates `settings.v2.json` and a `sounds/` folder under `%LOCALAPPDATA%\PomodoroTimer\`; beside the EXE only in portable mode (a `pomodoro_portable.flag` or legacy `pomodoro_config.json` next to the EXE)
 2. **Distribution**: Just copy the EXE file, no Python needed
 3. **File Size**: ~30 MB (includes pygame)
 

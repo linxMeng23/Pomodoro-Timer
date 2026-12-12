@@ -168,12 +168,16 @@ def main():
         pass
 
     ctrl, view = build_app(root)
+    portable_at_start = paths.is_portable()
 
     def on_closing():
         ctrl.close()
-        # 回退兼容:把 v2 设置导出为旧格式,旧版 EXE 仍可读
+        # 回退兼容导出只对启动时已是便携模式的用户执行:
+        # 否则导出创建的 pomodoro_config.json 会成为下次启动的便携标记,
+        # 让全新安装静默从用户目录搬到程序目录。
         try:
-            ctrl.settings.export_legacy(ctrl.config)
+            if portable_at_start:
+                ctrl.settings.export_legacy(ctrl.config)
         except Exception:
             pass
         root.destroy()
