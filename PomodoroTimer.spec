@@ -8,6 +8,8 @@ PyInstaller 打包配置文件
     pyinstaller PomodoroTimer.spec --clean
 
 或者直接运行 build.bat
+
+注意：计时核心已迁入 pomodoro/ 包，sounds.py 仅为兼容层。
 """
 
 import os
@@ -21,12 +23,23 @@ a = Analysis(
     pathex=[project_dir],
     binaries=[],
     datas=[
-        # 包含 sounds.py 模块
+        # 兼容层（外部脚本可能 import sounds）
         ('sounds.py', '.'),
     ],
     hiddenimports=[
         'pygame',
         'pygame.mixer',
+        # 分层包：确保全部子模块进入打包
+        'pomodoro',
+        'pomodoro.domain',
+        'pomodoro.controller',
+        'pomodoro.ports',
+        'pomodoro.settings',
+        'pomodoro.paths',
+        'pomodoro.audio',
+        'pomodoro.tones',
+        'pomodoro.tk_scheduler',
+        'pomodoro.tk_view',
     ],
     hookspath=[],
     hooksconfig={},

@@ -1,0 +1,8 @@
+# 发布锁定清单(方案第8节):标准 EXE 构建环境
+# 验证环境:Windows 11 Home China 26320, Python 3.14.10 (MSC v.1944 64 bit)
+# 用同一解释器执行安装和打包:python -m pip install -r requirements.lock.txt
+pygame-ce==2.5.8
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+# 测试
+pytest==9.2.0

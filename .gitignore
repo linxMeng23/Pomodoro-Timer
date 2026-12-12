@@ -11,6 +11,8 @@ dist/
 
 # 运行时生成的用户数据（首次运行自动生成）
 pomodoro_config.json
+pomodoro_config.json.bak
+settings.v2.json
 sounds/
 
 # 本地工具 / 编辑器

@@ -2,7 +2,7 @@
 
 A clean, modern Pomodoro desktop app built with Python + Tkinter, designed for Windows 11.
 
-![Python Version](https://img.shields.io/badge/Python-3.8+-blue.svg)
+![Python Version](https://img.shields.io/badge/Python-3.10+-blue.svg)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2011-0078D6.svg)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
@@ -29,33 +29,30 @@ A clean, modern Pomodoro desktop app built with Python + Tkinter, designed for W
 
 ```
 Pomodoro Timer/
-├── pomodoro_timer.py    # Main application
-├── sounds.py            # Built-in sound generator module
-├── sounds/              # Auto-generated sound files
-│   ├── ding.wav         # Interval reminder sound
-│   ├── bell.wav         # Bell sound
-│   ├── alarm.wav        # Alarm sound
-│   ├── chime.wav        # Chime sound
-│   └── double_beep.wav  # Double beep sound
+├── pomodoro_timer.py    # Composition root: DPI, assembly, main loop
+├── pomodoro/            # Layered architecture package
+│   ├── domain.py        # Pure timer state machine (testable headless)
+│   ├── controller.py    # Command serialization, completion, daily count
+│   ├── ports.py         # Clock/Scheduler/Settings/Audio interfaces
+│   ├── tk_view.py       # Tk view: widgets, input, shortcuts, rendering
+│   ├── tk_scheduler.py  # after/after_cancel adapter
+│   ├── settings.py      # v2 settings + v1 migration + atomic save
+│   ├── paths.py         # App-dir / user-dir resolution
+│   ├── audio.py         # Audio service: priority queue, fallback, shutdown
+│   └── tones.py         # WAV synthesis & cache (on-demand, self-healing)
+├── sounds.py            # Compatibility shim (implementation in pomodoro/tones.py)
+├── tests/               # Automated tests (fake clock/scheduler + Tk smoke)
 ├── build.bat            # One-click build script
 ├── PomodoroTimer.spec   # PyInstaller config file
 ├── requirements.txt     # Python dependencies
-├── pomodoro_config.json # User settings (auto-generated, git-ignored)
+├── requirements.lock.txt# Pinned release build environment
 ├── README.md            # Chinese documentation
 └── README_EN.md         # English documentation (this file)
 ```
 
-### File Descriptions
-
-| File                   | Purpose                                                   |
-| ---------------------- | --------------------------------------------------------- |
-| `pomodoro_timer.py`    | Main app: GUI, timer logic, audio playback                |
-| `sounds.py`            | Pure Python WAV sound generator, no external files needed |
-| `sounds/`              | Auto-generated folder with 5 built-in notification sounds |
-| `build.bat`            | Windows batch script for one-click PyInstaller packaging  |
-| `PomodoroTimer.spec`   | PyInstaller specification file                            |
-| `requirements.txt`     | Python dependency list                                    |
-| `pomodoro_config.json` | JSON config storing user preferences (runtime-generated)  |
+Runtime data (git-ignored): `settings.v2.json` and `sounds\` are created
+under `%LOCALAPPDATA%\PomodoroTimer\` by default; portable mode (legacy
+config or `pomodoro_portable.flag` next to the app) keeps them beside the app.
 
 ---
 
@@ -63,7 +60,7 @@ Pomodoro Timer/
 
 ### Python Version
 
-- **Python 3.8+** (recommended: Python 3.10+)
+- **Python 3.10+** (CI verifies 3.10 and 3.14; older versions are untested and pygame-ce wheels target newer Python)
 - Check version: `python --version`
 
 ### Operating System
@@ -129,31 +126,40 @@ Or simply double-click `pomodoro_timer.py`.
 
 ## ⚙️ Configuration
 
-The app saves settings to `pomodoro_config.json`:
+The app saves settings to `settings.v2.json` (schema version 2), under
+`%LOCALAPPDATA%\PomodoroTimer\` by default, or beside the app in portable mode:
 
 ```json
 {
-  "default_minutes": 25,
-  "sound_path": "C:\\Users\\User\\Music\\alarm.mp3",
-  "interval_minutes": 3,
-  "interval_enabled": true,
-  "selected_builtin_sound": 3,
-  "completed_date": "2026-01-02",
-  "completed_count": 4
+  "schema_version": 2,
+  "timer": {
+    "focus_minutes": 25,
+    "interval_minutes": 3,
+    "interval_enabled": true
+  },
+  "audio": {
+    "selection": "alarm",
+    "custom_path": "C:\\Users\\User\\Music\\alarm.mp3"
+  },
+  "daily": { "date": "2026-12-12", "count": 4 }
 }
 ```
 
-| Setting                  | Description                                 |
-| ------------------------ | ------------------------------------------- |
-| `default_minutes`        | Default countdown time in minutes           |
-| `sound_path`             | Path to custom sound file                   |
-| `interval_minutes`       | Minutes between interval reminders          |
-| `interval_enabled`       | Enable/disable interval reminders           |
-| `selected_builtin_sound` | Built-in sound index (1-5, 0 = custom)      |
-| `completed_date`         | Date of the focus counter (resets daily)    |
-| `completed_count`        | Pomodoros completed today                   |
+| Setting                   | Description                                          |
+| ------------------------- | ---------------------------------------------------- |
+| `timer.focus_minutes`     | Default countdown minutes (1-999)                    |
+| `timer.interval_minutes`  | Minutes between interval reminders (1-999)           |
+| `timer.interval_enabled`  | Enable/disable interval reminders                    |
+| `audio.selection`         | Stable ID: custom/ding/bell/alarm/chime/double_beep  |
+| `audio.custom_path`       | Full custom sound path (kept even if file is missing)|
+| `daily.date` / `daily.count` | Today's focus count (auto-resets at midnight)     |
 
-If the config file is corrupted or contains invalid values, the app falls back to defaults instead of crashing.
+**Legacy compatibility**: on first run the old `pomodoro_config.json` is
+migrated automatically (original preserved, idempotent, same-day count only);
+on exit the settings are exported back to the legacy format so rolling back to
+an older EXE keeps your preferences. Corrupt or unknown-newer-version files are
+preserved and defaults are used instead of silently overwriting. If a save
+fails, the status bar shows "本次设置未保存" and in-memory data is kept for retry.
 
 ---
 
@@ -273,12 +279,28 @@ This is common with PyInstaller. **Solution**: Add to whitelist or use code sign
 
 ## 📝 Technical Details
 
-- **GUI Framework**: Tkinter (Python standard library)
-- **Timer**: Main-thread `root.after` ticks driven by a `time.monotonic()` deadline — no accumulated drift, pause/resume loses no time, all UI state stays on the main thread (no race conditions)
-- **Config Storage**: JSON with atomic writes (temp file + replace) and validation/self-healing on load
-- **Audio Playback**: `pygame` (pygame-ce) backend with `winsound` fallback; playback threads never touch Tk objects
-- **Sound Generation**: Pure Python WAV synthesis with bulk sample packing (~0.15s first-run generation)
-- **System Integration**: Windows Per-Monitor DPI awareness (set before window creation)
+- **Architecture**: pure timer state machine (domain) → application controller → Tk view; system capabilities injected through ports. Timer rules are testable without a window or sound card
+- **Timer**: integer-nanosecond monotonic deadline; `after(200ms)` only wakes the loop, rounding happens at render time; pause samples exact remaining at click time — repeated pauses add zero drift; generation + session-id guards invalidate stale callbacks
+- **Interval reminders**: fire on integer multiples of effective focus time with index dedup; skipping nodes reminds only the latest; disabled periods advance the index without catch-up
+- **Config Storage**: v2 JSON, atomic write + readback; idempotent v1 migration (original preserved) and rollback export; single-instance mutex
+- **Audio service**: one owner thread with a bounded priority queue (complete > interval > preview, preview dedup); pygame → winsound(WAV) → system beep degradation; mixer released only by the owner thread on shutdown
+- **Sound cache**: on-demand generation, WAV structure validation, atomic rebuild of corrupt files; unwritable cache skips synthesis instead of blocking startup
+- **System Integration**: Windows Per-Monitor DPI awareness (set before window creation with correct 64-bit pseudo-handle); window auto-sizes to content so high-DPI scaling cannot clip buttons
+
+## 🧪 Testing
+
+```bash
+python -m pip install -r requirements.lock.txt
+python -m pytest tests/ -q
+```
+
+- `test_timer.py`: every transition-table row (fake clock, no real waits)
+- `test_controller.py`: stale/reordered callbacks, dialog reentry, midnight rollover, save-failure retry, close semantics
+- `test_settings.py`: v1↔v2 roundtrip, idempotent migration, corrupt/unknown-version protection
+- `test_audio.py`: priority, degradation, corrupt-cache rebuild, safe shutdown mid-playback
+- `test_tk_smoke.py`: real-window smoke tests (requires a Windows desktop)
+
+CI (`.github/workflows/ci.yml`): logic tests on Windows (Python 3.10/3.14 matrix) + Tk smoke + PyInstaller build with EXE checksum recorded.
 
 ---
 
