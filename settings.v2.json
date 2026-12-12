@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "timer": {
+    "focus_minutes": 5,
+    "interval_minutes": 1,
+    "interval_enabled": true
+  },
+  "audio": {
+    "selection": "alarm",
+    "custom_path": ""
+  },
+  "daily": {
+    "date": "2026-12-12",
+    "count": 0
+  }
+}

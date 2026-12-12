@@ -115,7 +115,7 @@ class TestNormalFlow:
         assert ctrl.state.phase is Phase.COMPLETED
         assert len(dialogs) == 1
         assert ("complete", "end.wav") in audio.plays
-        assert settings.data["completed_count"] == 1
+        assert settings.data["daily"]["count"] == 1
         assert renders[-1].status == "completed"
 
     def test_invalid_start_returns_false(self):
@@ -142,7 +142,7 @@ class TestNormalFlow:
         clock.ns = 120 * SEC
         sched.fire_all()
         assert dialogs == []
-        assert settings.data.get("completed_count", 0) == 0
+        assert settings.data.get("daily", {}).get("count", 0) == 0
         assert renders[-1].status == "ready"
 
 
@@ -185,7 +185,7 @@ class TestStaleCallbacks:
         clock.ns = 7 * MIN
         sched.fire_all()
         assert len(dialogs) == 1
-        assert settings.data["completed_count"] == 1
+        assert settings.data["daily"]["count"] == 1
         assert sum(k == "complete" for k, _ in audio.plays) == 1
 
 
@@ -207,7 +207,7 @@ class TestReentrancy:
         clock.ns = 60 * SEC
         sched.fire_all()
         assert reentered == [1]
-        assert settings.data["completed_count"] == 1
+        assert settings.data["daily"]["count"] == 1
 
     def test_double_click_start_pause(self):
         ctrl, clock, sched, *_ = make()
@@ -220,24 +220,24 @@ class TestReentrancy:
 class TestDailyCount:
     def test_midnight_completion_counts_new_day(self):
         ctrl, clock, sched, settings, *_ = make(
-            initial={"completed_date": "2026-12-11", "completed_count": 5})
+            initial={"daily": {"date": "2026-12-11", "count": 5}})
         clock.date = "2026-12-12"
         ctrl.start(1, 3)
         clock.ns = 60 * SEC
         sched.fire_all()
-        assert settings.data["completed_count"] == 1
-        assert settings.data["completed_date"] == "2026-12-12"
+        assert settings.data["daily"]["count"] == 1
+        assert settings.data["daily"]["date"] == "2026-12-12"
 
     def test_rollover_check_resets_without_completion(self):
         # 启动时是同一天(计数 5),挂着跨过午夜后由周期回调清零并保存
         ctrl, clock, sched, settings, _, renders, _ = make()
         clock.date = "2026-12-11"
-        ctrl.config["completed_date"] = "2026-12-11"
-        ctrl.config["completed_count"] = 5
+        ctrl.config["daily"]["date"] = "2026-12-11"
+        ctrl.config["daily"]["count"] = 5
         clock.date = "2026-12-12"  # 跨午夜
         sched.fire_all()  # rollover 回调
-        assert settings.data["completed_count"] == 0
-        assert settings.data["completed_date"] == "2026-12-12"
+        assert settings.data["daily"]["count"] == 0
+        assert settings.data["daily"]["date"] == "2026-12-12"
         assert renders[-1].daily_count == 0
 
 
@@ -250,7 +250,7 @@ class TestSaveFailure:
         settings.fail = False
         clock.ns = 60 * SEC
         sched.fire_all()
-        assert settings.data["completed_count"] == 1
+        assert settings.data["daily"]["count"] == 1
         assert renders[-1].save_failed is False
 
 
@@ -273,7 +273,7 @@ class TestClose:
         saves_before = settings.saves
         ctrl.close()
         assert settings.saves == saves_before + 1
-        assert settings.data["default_minutes"] == 42
+        assert settings.data["timer"]["focus_minutes"] == 42
 
 
 class TestIntervalThroughController:

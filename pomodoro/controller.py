@@ -14,6 +14,7 @@ from .domain import (
     Started, DisplayChanged, IntervalReminder, Paused, Resumed, Completed, Reset,
 )
 from .ports import Clock, Scheduler, SettingsStore, Audio
+from .settings import defaults as _config_defaults
 
 TICK_MS = 200
 REMINDER_RESTORE_MS = 1500
@@ -48,7 +49,16 @@ class Controller:
         self.resolve_ding_sound = resolve_ding_sound
 
         self.config = settings.load()
+        # 补齐缺失的结构段,保证后续写入不会 KeyError(存储层正常时已完整)
+        _base = _config_defaults()
+        for key, value in _base.items():
+            if key not in self.config:
+                self.config[key] = value
+            elif isinstance(value, dict):
+                for sub, subval in value.items():
+                    self.config[key].setdefault(sub, subval)
         self.state = TimerState()
+        self.default_minutes = int(self.config["timer"]["focus_minutes"])
         self._closed = False
         self._generation = 0          # 回调代号:每次重新调度递增
         self._settled_sessions = set()  # 已结算会话(防重入重复计数)
@@ -74,8 +84,9 @@ class Controller:
         if new_state is self.state:
             return False  # 输入非法或状态不允许
         self.state = new_state
-        self.config["default_minutes"] = focus_minutes
-        self.config["interval_minutes"] = interval_minutes
+        self.default_minutes = focus_minutes
+        self.config["timer"]["focus_minutes"] = focus_minutes
+        self.config["timer"]["interval_minutes"] = interval_minutes
         self._request_save()
         self._handle_events(events)
         self._reschedule_tick()
@@ -106,7 +117,7 @@ class Controller:
         if self._closed:
             return
         self.state = set_interval_enabled(self.state, enabled)
-        self.config["interval_enabled"] = enabled
+        self.config["timer"]["interval_enabled"] = enabled
         self._request_save()
 
     def preview(self):
@@ -162,7 +173,8 @@ class Controller:
         self._cancel_tick()
         self._cancel_reminder_restore()
         self._roll_daily_count()
-        self.config["completed_count"] = self.config.get("completed_count", 0) + 1
+        daily = self.config["daily"]
+        daily["count"] = daily.get("count", 0) + 1
         self._request_save()
         self.audio.play("complete", self.resolve_end_sound())
         self._emit()
@@ -219,18 +231,19 @@ class Controller:
         self._rollover_handle = None
         if self._closed or gen != self._generation:
             return
-        before = self.config.get("completed_count", 0)
+        before = self.config.get("daily", {}).get("count", 0)
         self._roll_daily_count()
-        if self.config.get("completed_count", 0) != before:
+        if self.config.get("daily", {}).get("count", 0) != before:
             self._request_save()
             self._emit()
         self._schedule_rollover()
 
     def _roll_daily_count(self):
         today = self.clock.today_iso()
-        if self.config.get("completed_date") != today:
-            self.config["completed_date"] = today
-            self.config["completed_count"] = 0
+        daily = self.config.setdefault("daily", {"date": today, "count": 0})
+        if daily.get("date") != today:
+            daily["date"] = today
+            daily["count"] = 0
 
     def _request_save(self):
         ok = self.settings.save(self.config)
@@ -246,12 +259,15 @@ class Controller:
             status = "completed"
         else:
             status = "ready"
+        seconds = (self.state.display_seconds()
+                   if self.state.phase is not Phase.IDLE
+                   else self.default_minutes * 60)
         self.render(ViewModel(
             phase=phase,
-            seconds=self.state.display_seconds(),
+            seconds=seconds,
             progress=self.state.progress_percent(),
             status=status,
             reminder_minutes=self._reminder_minutes,
-            daily_count=self.config.get("completed_count", 0),
+            daily_count=self.config.get("daily", {}).get("count", 0),
             save_failed=self._save_failed,
         ))
