@@ -53,13 +53,41 @@ if AUDIO_BACKEND is None and sys.platform == "win32":
     AUDIO_BACKEND = "winsound"
 
 
-def get_config_path():
-    """获取配置文件路径（始终使用exe所在目录）"""
+def get_app_dir():
+    """程序目录：打包后为 exe 所在目录，源码运行时为脚本目录"""
     if getattr(sys, 'frozen', False):
-        # PyInstaller 打包后
-        return os.path.join(os.path.dirname(sys.executable), "pomodoro_config.json")
-    else:
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "pomodoro_config.json")
+        return os.path.dirname(sys.executable)
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _dir_writable(directory):
+    """实际写一个临时文件探测可写性（os.access 在 Windows ACL 下不可靠）"""
+    try:
+        os.makedirs(directory, exist_ok=True)
+        probe = os.path.join(directory, ".write_test")
+        with open(probe, "w"):
+            pass
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
+def get_config_path():
+    """获取配置文件路径：优先程序目录（便携用法），不可写时回退用户目录。
+
+    与 sounds.py 的目录策略一致：exe 放在 Program Files 等只读位置时，
+    设置保存到 %LOCALAPPDATA%\\PomodoroTimer，避免静默丢失修改。
+    已有旧配置的程序目录即使不可写也继续从那里读取。
+    """
+    app_path = os.path.join(get_app_dir(), "pomodoro_config.json")
+    if os.path.exists(app_path) or _dir_writable(get_app_dir()):
+        return app_path
+    fallback_dir = os.path.join(
+        os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "PomodoroTimer"
+    )
+    os.makedirs(fallback_dir, exist_ok=True)
+    return os.path.join(fallback_dir, "pomodoro_config.json")
 
 
 def _clamp_int(value, default, lo, hi):
@@ -98,13 +126,15 @@ class PomodoroTimer:
         # 不再使用工作线程，避免跨线程访问 Tk 与竞态问题）
         self.is_running = False
         self.is_paused = False
-        self.remaining_seconds = 0
+        self.remaining_seconds = 0   # 仅用于显示（向上取整的秒数）
+        self.remaining_ns = 0        # 精确剩余时长（整数纳秒）；暂停/继续只读写它
         self.total_seconds = 0
-        self.end_at = 0.0            # time.monotonic() 截止时间
+        self.end_at_ns = 0           # time.monotonic_ns() 截止时间
         self._after_id = None        # 当前 after 回调 id，用于取消
         self.last_interval_time = 0
         self.interval_seconds = self.DEFAULT_INTERVAL_MINUTES * 60
         self._reminder_after_id = None
+        self._save_failed = False    # 配置保存失败标记（状态栏可见提示）
 
         # 生成内置铃声
         self.sound_generator = get_sound_generator()
@@ -174,7 +204,11 @@ class PomodoroTimer:
         return config
 
     def save_config(self):
-        """保存用户配置（先写临时文件再原子替换，避免写一半损坏配置）"""
+        """保存用户配置（先写临时文件再原子替换，避免写一半损坏配置）。
+
+        失败时内存中的配置保持完整（下次保存重试即可），并在状态栏
+        显示可见提示——console=False 的打包版里 print 用户看不到。
+        """
         config_path = get_config_path()
         tmp_path = None
         try:
@@ -185,14 +219,37 @@ class PomodoroTimer:
                 json.dump(self.config, f, ensure_ascii=False, indent=2)
             os.replace(tmp_path, config_path)
             tmp_path = None
+            if self._save_failed:
+                self._save_failed = False
+                self._clear_save_warning()
+            return True
         except Exception as e:
             print(f"保存配置文件失败: {e}")
+            self._save_failed = True
+            self._show_save_warning()
+            return False
         finally:
             if tmp_path and os.path.exists(tmp_path):
                 try:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
+
+    def _show_save_warning(self):
+        """状态栏显示"设置未保存"（计时状态文字不受影响，用窗口标题提示）"""
+        if hasattr(self, "status_label"):
+            # 不覆盖计时/暂停等核心状态文字；仅在空闲态直接显示
+            if not self.is_running:
+                self.status_label.config(text="⚠ 本次设置未保存", fg="#F39C12")
+            self.root.title("🍅 番茄钟 ⚠ 设置未保存")
+
+    def _clear_save_warning(self):
+        """保存成功后清除提示"""
+        if hasattr(self, "status_label"):
+            if not self.is_running and self.status_label.cget("text") == "⚠ 本次设置未保存":
+                self.status_label.config(text="准备就绪", fg="#95A5A6")
+            if not self.is_running:
+                self.root.title("🍅 番茄钟 - Pomodoro Timer")
 
     def _roll_daily_count(self):
         """跨天时把"今日专注"计数清零"""
@@ -244,6 +301,7 @@ class PomodoroTimer:
         # 初始显示跟随配置，而不是硬编码 25:00
         initial_minutes = self.config["default_minutes"]
         self.remaining_seconds = initial_minutes * 60
+        self.remaining_ns = initial_minutes * 60 * 1_000_000_000
         self.total_seconds = initial_minutes * 60
 
         self.timer_label = tk.Label(
@@ -481,6 +539,8 @@ class PomodoroTimer:
         self.custom_sound_frame = tk.Frame(sound_section, bg="#2C3E50")
         self.custom_sound_frame.pack(fill="x", pady=5)
 
+        # 真实路径只存 config["sound_path"]；输入框仅显示文件名，
+        # 不再绑定保存完整路径的 StringVar（避免显示名覆盖真实路径）
         self.sound_path_var = tk.StringVar(value=custom_path)
 
         custom_label = tk.Label(
@@ -495,7 +555,6 @@ class PomodoroTimer:
         self.sound_entry = tk.Entry(
             self.custom_sound_frame,
             font=("微软雅黑", 9),
-            textvariable=self.sound_path_var,
             width=22,
             state="readonly"
         )
@@ -513,12 +572,7 @@ class PomodoroTimer:
         )
         browse_btn.pack(side="left", padx=5)
 
-        if self.sound_path_var.get():
-            sound_name = os.path.basename(self.sound_path_var.get())
-            self.sound_entry.config(state="normal")
-            self.sound_entry.delete(0, tk.END)
-            self.sound_entry.insert(0, sound_name)
-            self.sound_entry.config(state="readonly")
+        self._show_sound_name(custom_path)
 
         if self.selected_sound_var.get() != "自定义...":
             self.custom_sound_frame.pack_forget()
@@ -603,6 +657,7 @@ class PomodoroTimer:
         self.time_entry.insert(0, str(minutes))
         self.total_seconds = minutes * 60
         self.remaining_seconds = minutes * 60
+        self.remaining_ns = minutes * 60 * 1_000_000_000
         self.update_timer_display(minutes * 60)
 
     def _set_controls_running(self, running):
@@ -640,11 +695,19 @@ class PomodoroTimer:
         self.save_config()
 
     def get_current_end_sound_path(self):
-        """获取当前结束铃声路径"""
+        """获取当前结束铃声的真实完整路径。
+
+        自定义路径只从 config 读取（唯一权威来源），绝不从只读输入框
+        反推——输入框里只有文件名，按它查找会命中工作目录的同名文件。
+        文件丢失时临时回退内置闹钟声，但不清除配置里的原路径。
+        """
         selected = self.selected_sound_var.get()
 
         if selected == "自定义...":
-            return self.sound_path_var.get()
+            path = self.config.get("sound_path", "")
+            if path and os.path.exists(path):
+                return path
+            return get_alarm_sound()
         else:
             for name, path in self.builtin_sounds:
                 if name == selected:
@@ -677,15 +740,20 @@ class PomodoroTimer:
         )
 
         if filepath:
-            self.sound_path_var.set(filepath)
+            # 真实路径只写 config；输入框仅显示文件名
             self.config["sound_path"] = filepath
+            self.sound_path_var.set(filepath)
             self.save_config()
+            self._show_sound_name(filepath)
+        # 取消选择不修改已有配置
 
-            sound_name = os.path.basename(filepath)
-            self.sound_entry.config(state="normal")
-            self.sound_entry.delete(0, tk.END)
-            self.sound_entry.insert(0, sound_name)
-            self.sound_entry.config(state="readonly")
+    def _show_sound_name(self, path):
+        """在只读输入框中显示文件名（仅展示，不作为路径来源）"""
+        self.sound_entry.config(state="normal")
+        self.sound_entry.delete(0, tk.END)
+        if path:
+            self.sound_entry.insert(0, os.path.basename(path))
+        self.sound_entry.config(state="readonly")
 
     def update_timer_display(self, seconds):
         """更新计时器显示"""
@@ -722,12 +790,13 @@ class PomodoroTimer:
             self.save_config()
 
             self.remaining_seconds = minutes * 60
+            self.remaining_ns = minutes * 60 * 1_000_000_000
             self.total_seconds = minutes * 60
             self.last_interval_time = self.total_seconds
             self.interval_seconds = interval * 60
             self.is_running = True
             self.is_paused = False
-            self.end_at = time.monotonic() + self.remaining_seconds
+            self.end_at_ns = time.monotonic_ns() + self.remaining_ns
 
             self.start_btn.config(text="⏸ 暂停", bg="#F39C12")
             self.status_label.config(text="计时中...", fg="#E74C3C")
@@ -737,34 +806,45 @@ class PomodoroTimer:
             self._after_id = self.root.after(self.TICK_MS, self._tick)
 
         elif self.is_paused:
-            # 继续：从暂停时保存的剩余时间重新计算截止时间
+            # 继续：用暂停时保存的精确余量重建截止时间（不读显示秒数）
             self.is_paused = False
-            self.end_at = time.monotonic() + self.remaining_seconds
+            self.end_at_ns = time.monotonic_ns() + self.remaining_ns
             self.start_btn.config(text="⏸ 暂停", bg="#F39C12")
             self.status_label.config(text="计时中...", fg="#E74C3C")
             self._after_id = self.root.after(self.TICK_MS, self._tick)
 
         else:
-            # 暂停：剩余时间已在 _tick 中实时保存，直接停掉回调即可
+            # 暂停：按点击时刻重新取样精确余量，绝不沿用显示秒数
+            now_ns = time.monotonic_ns()
+            if now_ns >= self.end_at_ns:
+                # 已到期但刷新回调尚未触发：先结算完成，不允许"暂停"复活会话
+                self._cancel_tick()
+                self.remaining_ns = 0
+                self.remaining_seconds = 0
+                self.timer_complete()
+                return
+            self.remaining_ns = self.end_at_ns - now_ns
             self.is_paused = True
             self._cancel_tick()
             self.start_btn.config(text="▶ 继续", bg="#27AE60")
             self.status_label.config(text="已暂停", fg="#F39C12")
 
     def _tick(self):
-        """主线程计时回调：基于单调时钟截止时间计算剩余秒数，无累积误差"""
+        """主线程计时回调：基于单调时钟截止时间计算剩余量，无累积误差"""
         self._after_id = None
         if not self.is_running or self.is_paused:
             return
 
-        remaining = max(0, math.ceil(self.end_at - time.monotonic()))
+        self.remaining_ns = max(0, self.end_at_ns - time.monotonic_ns())
+        # 显示秒数只在渲染时向上取整；内部状态始终保留精确余量
+        remaining = (self.remaining_ns + 999_999_999) // 1_000_000_000
         if remaining != self.remaining_seconds:
             self.remaining_seconds = remaining
             self.update_timer_display(remaining)
             if self.interval_enabled_var.get():
                 self.check_interval_reminder()
 
-        if remaining <= 0:
+        if self.remaining_ns <= 0:
             self.timer_complete()
         else:
             self._after_id = self.root.after(self.TICK_MS, self._tick)
@@ -885,6 +965,7 @@ class PomodoroTimer:
         minutes = _clamp_int(self.time_entry.get(), self.config["default_minutes"], 1, 999)
 
         self.remaining_seconds = minutes * 60
+        self.remaining_ns = minutes * 60 * 1_000_000_000
         self.total_seconds = minutes * 60
         self.update_timer_display(self.remaining_seconds)
 

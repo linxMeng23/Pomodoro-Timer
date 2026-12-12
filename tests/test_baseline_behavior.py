@@ -74,7 +74,7 @@ class TestNormalFlow:
 
     def test_completion_increments_and_persists_count(self, app, tmp_path):
         start_minutes(app, 1)
-        app.end_at = time.monotonic() + 0.2
+        app.end_at_ns = time.monotonic_ns() + 200_000_000
         pump(app.root, 900)
         assert not app.is_running
         assert app.config["completed_count"] == 1
@@ -84,7 +84,7 @@ class TestNormalFlow:
 
     def test_reset_prevents_ghost_completion(self, app):
         start_minutes(app, 1)
-        app.end_at = time.monotonic() + 0.1
+        app.end_at_ns = time.monotonic_ns() + 100_000_000
         app.reset_timer()
         pump(app.root, 600)
         assert app.config["completed_count"] == 0
